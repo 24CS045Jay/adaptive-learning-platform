@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/edusense_logo.dart';
 import '../../models/document_model.dart';
 import '../../models/meeting_model.dart';
 import '../../models/risk_profile_model.dart';
@@ -82,38 +83,37 @@ class _FacultyHomeScreenState extends State<FacultyHomeScreen> {
       backgroundColor: AppColors.background,
       drawer: _buildFacultyDrawer(context, user),
       appBar: AppBar(
+        titleSpacing: 0,
         title: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.secondary.withAlpha(30),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.co_present_rounded,
-                    size: 16,
-                    color: AppColors.secondary,
-                  ),
-                  SizedBox(width: 4),
-                  Text(
-                    'Faculty',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.secondary,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 10),
+            const EduSenseMark(size: EduSenseMarkSize.xs),
+            const SizedBox(width: 8),
             const Text(
               'EduSense AI',
-              style: TextStyle(fontWeight: FontWeight.w700),
+              style: TextStyle(
+                fontSize: 16.5,
+                fontWeight: FontWeight.w800,
+                color: AppColors.navy,
+                letterSpacing: -0.3,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: AppColors.secondary.withAlpha(25),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Text(
+                'Faculty',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.secondary,
+                  letterSpacing: 0.5,
+                ),
+              ),
             ),
           ],
         ),
@@ -160,24 +160,53 @@ class _FacultyHomeScreenState extends State<FacultyHomeScreen> {
                 ),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.account_circle_outlined),
-            tooltip: 'My Profile',
-            onPressed: () {
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const ProfileScreen()),
-              );
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert_rounded),
+            tooltip: 'More options',
+            onSelected: (val) {
+              if (val == 'profile') {
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const ProfileScreen()),
+                );
+              } else if (val == 'refresh') {
+                _loadData(refresh: true);
+              } else if (val == 'logout') {
+                _confirmSignOut(context);
+              }
             },
-          ),
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: 'Refresh Dashboard',
-            onPressed: () => _loadData(refresh: true),
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout_rounded),
-            tooltip: 'Sign Out',
-            onPressed: () => _confirmSignOut(context),
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'profile',
+                child: Row(
+                  children: [
+                    Icon(Icons.account_circle_outlined, size: 20, color: AppColors.navy),
+                    SizedBox(width: 12),
+                    Text('My Profile'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'refresh',
+                child: Row(
+                  children: [
+                    Icon(Icons.refresh_rounded, size: 20, color: AppColors.navy),
+                    SizedBox(width: 12),
+                    Text('Refresh Data'),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout_rounded, size: 20, color: AppColors.error),
+                    SizedBox(width: 12),
+                    Text('Sign Out', style: TextStyle(color: AppColors.error)),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
         elevation: 0,
@@ -1234,6 +1263,7 @@ class _FacultyHomeScreenState extends State<FacultyHomeScreen> {
                       _confirmSignOut(context);
                     },
                   ),
+                  const SizedBox(height: 12),
                 ],
               ),
             ),

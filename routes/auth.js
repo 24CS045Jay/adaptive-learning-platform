@@ -53,7 +53,7 @@ function publicUser(user) {
     email: user.email,
     role: user.role,
     departmentId: user.departmentId || user.department_id || "CE",
-    mustChangePassword: user.mustChangePassword ?? false,
+    mustChangePassword: Boolean(user.mustChangePassword ?? user.must_change_password),
   };
 }
 
@@ -327,33 +327,68 @@ router.post("/reset-password", async (req, res) => {
   }
 });
 
-// ─── CHANGE PASSWORD (AUTHENTICATED) ──────────────────────────────────────────
-router.post("/change-password", authenticate, async (req, res) => {
+// ─── CHANGE PASSWORD (AUTHENTICATED OR VERIFIED CREDENTIALS) ─────────────────
+router.post("/change-password", async (req, res) => {
   try {
-    const { currentPassword, newPassword } = req.body;
+    const { email, currentPassword, newPassword } = req.body;
     if (!currentPassword || !newPassword) {
       return res.status(400).json({ error: "Current password and new password are required." });
     }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ error: "New password must be at least 6 characters." });
+    if (typeof newPassword !== "string" || newPassword.length < 8) {
+      return res.status(400).json({ error: "New password must be at least 8 characters long." });
+    }
+    if (newPassword === currentPassword) {
+      return res.status(400).json({ error: "New password must be different from current password." });
+    }
+    const cleanLowerNew = newPassword.toLowerCase().trim();
+    if (cleanLowerNew === "studentpassword123" || cleanLowerNew === "password1234" || cleanLowerNew === "student123") {
+      return res.status(400).json({ error: "Please choose a secure personal password other than the default password." });
     }
 
-    const userId = req.user.id || req.user._id;
-    const user = await User.findById(userId);
+    let user = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith("Bearer ")) {
+      try {
+        const decoded = jwt.verify(authHeader.slice(7), JWT_SECRET);
+        if (decoded?.id) {
+          user = await User.findById(decoded.id);
+        }
+      } catch {
+        // Bearer token expired or invalid; fall back to email verification if provided
+      }
+    }
+
+    if (!user && email) {
+      const cleanEmail = String(email).trim().toLowerCase();
+      user = await User.findOne({ email: cleanEmail });
+    }
+
     if (!user) {
-      return res.status(404).json({ error: "User not found." });
+      return res.status(401).json({ error: "Authentication required to change password." });
     }
 
-    const isMatch = await bcrypt.compare(currentPassword, user.passwordHash || user.password_hash);
+    const storedHash = user.passwordHash || user.password_hash;
+    if (!storedHash) {
+      return res.status(400).json({ error: "User credentials invalid. Please contact administrator." });
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, storedHash);
     if (!isMatch) {
       return res.status(400).json({ error: "Incorrect current password." });
     }
 
-    const passwordHash = await bcrypt.hash(newPassword, await bcrypt.genSalt(10));
-    await User.findByIdAndUpdate(userId, {
+    const salt = await bcrypt.genSalt(10);
+    const passwordHash = await bcrypt.hash(newPassword, salt);
+    const userId = user.id || user._id;
+
+    const updatedUser = await User.findByIdAndUpdate(userId, {
       passwordHash,
       mustChangePassword: false,
     });
+
+    if (!updatedUser) {
+      return res.status(500).json({ error: "Failed to persist updated password to database." });
+    }
 
     try {
       await AuditLog.create({
@@ -363,9 +398,12 @@ router.post("/change-password", authenticate, async (req, res) => {
       });
     } catch { }
 
+    const freshToken = tokenFor(updatedUser);
     return res.json({
       ok: true,
       message: "Password changed successfully.",
+      token: freshToken,
+      user: publicUser(updatedUser),
     });
   } catch (error) {
     console.error("[Auth Error] Change password error:", error);

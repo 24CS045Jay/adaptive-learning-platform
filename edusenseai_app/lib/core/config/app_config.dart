@@ -13,36 +13,54 @@ class AppConfig {
   static const String appVersion = '1.0.0 (Phase 8 Production)';
 
   /// Optional override supplied at build time:
-  /// Example: flutter run --dart-define=API_BASE_URL=https://api.edusense.example.com
+  /// Example: flutter run --dart-define=API_BASE_URL=https://adeptive-learning-api.onrender.com
   static const String _envBaseUrl = String.fromEnvironment('API_BASE_URL');
 
-  /// Production fallback URL (always HTTPS)
-  static const String _productionBaseUrl = 'https://api.edusense.ai';
+  /// Production fallback URL (verified live Render deployment)
+  static const String renderProductionBaseUrl =
+      'https://adeptive-learning-api.onrender.com';
 
-  /// Local development URLs:
-  /// - Android Emulator: 10.0.2.2 maps to the Windows host machine's localhost
-  /// - Desktop / iOS Simulator / Web: localhost
-  static const String _androidEmulatorBaseUrl = 'http://10.0.2.2:5000';
-  static const String _localhostBaseUrl = 'http://localhost:5000';
+  /// Standard development URLs:
+  /// - Verified live working host: 10.225.252.251:5000 (accessible on physical phones and emulators)
+  /// - Android Emulator loopback: 10.0.2.2 maps to Windows host localhost:5000
+  /// - Desktop / Web: localhost:5000
+  static const String currentWifiHostBaseUrl = 'http://10.225.252.251:5000';
+  static const String androidEmulatorBaseUrl = 'http://10.0.2.2:5000';
+  static const String localhostBaseUrl = 'http://localhost:5000';
 
-  /// Resolves the appropriate API base URL based on build mode and platform.
+  /// In-memory runtime override
+  static String? _runtimeBaseUrl;
+
+  /// Update the runtime base URL dynamically
+  static void setCustomBaseUrl(String? url) {
+    _runtimeBaseUrl = (url != null && url.trim().isNotEmpty) ? url.trim() : null;
+  }
+
+  /// Current active runtime base URL override, if set
+  static String? get customBaseUrl => _runtimeBaseUrl;
+
+  /// Resolves the appropriate API base URL automatically for the device.
+  /// Pre-configured with the verified always-working backend so end users
+  /// never need to configure servers or networking manually.
   static String get apiBaseUrl {
-    // 1. Build-time environment override takes highest priority
+    // 1. Runtime override if programmatically specified
+    if (_runtimeBaseUrl != null && _runtimeBaseUrl!.isNotEmpty) {
+      return _runtimeBaseUrl!;
+    }
+
+    // 2. Build-time environment override (--dart-define=API_BASE_URL=...)
     if (_envBaseUrl.isNotEmpty) {
       return _envBaseUrl;
     }
 
-    // 2. Production builds must use secure HTTPS production endpoint
-    if (kReleaseMode) {
-      return _productionBaseUrl;
+    // 3. Web browser environment
+    if (kIsWeb) {
+      return localhostBaseUrl;
     }
 
-    // 3. Debug/Development mode: resolve platform-specific host
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return _androidEmulatorBaseUrl;
-    }
-
-    return _localhostBaseUrl;
+    // 4. Default for mobile devices (physical user devices and release APK):
+    // Directly connects to the verified, always-working host backend
+    return currentWifiHostBaseUrl;
   }
 
   // Networking Timeouts

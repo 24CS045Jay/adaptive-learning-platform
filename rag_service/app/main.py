@@ -97,15 +97,23 @@ def health() -> dict:
     }
     try:
         st = get_store()
+        is_conn = bool(st.heartbeat())
         info.update(
-            chroma_connected=st.heartbeat(),
+            vector_store_backend=s.vector_store_backend,
             vector_store_mode=st.mode,
+            vector_store_connected=is_conn,
+            chroma_connected=is_conn,  # preserve backward-compatible field
             collection=st.collection_name,
             chunk_count=st.count(),
         )
-        info["status"] = "healthy" if info["chroma_connected"] and info["llm_providers_configured"] or s.offline else "degraded"
+        info["status"] = "healthy" if is_conn and (info["llm_providers_configured"] or s.offline) else "degraded"
     except Exception as e:
-        info.update(chroma_connected=False, status="degraded", error=str(e)[:200])
+        info.update(
+            vector_store_connected=False,
+            chroma_connected=False,
+            status="degraded",
+            error=str(e)[:200],
+        )
     return info
 
 

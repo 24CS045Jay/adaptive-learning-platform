@@ -316,14 +316,30 @@ def generate_node(s: AgentState) -> dict:
             "Keep code keywords, programming syntax, mathematical equations, and source citation markers like [1] untouched."
         )
 
-    tutor_formatting = (
-        "\nTEACHING FORMATTING GUIDELINES:\n"
-        "- Structure your explanation clearly with Markdown.\n"
-        "- If procedural or architectural, include a clean ```mermaid diagram.\n"
-        "- If numerical distribution or comparative, include a valid ```json:chart specification.\n"
-        "- Format code with language syntax tags (e.g. ```python), formulas with LaTeX ($inline$ or $$block$$).\n"
-        "- Cite numbered context inline like [1] or [2][3] after the sentences they support."
+    q_lower = (s.get("standalone") or s.get("question") or "").lower()
+    visual_requested = bool(
+        re.search(r"\b(flowchart|diagram|concept\s*map|visualize|visualise|chart|plot|draw|graph|mindmap|mind\s*map)\b", q_lower)
+        or s.get("intent") == "graph"
     )
+
+    if visual_requested:
+        tutor_formatting = (
+            "\nTEACHING FORMATTING GUIDELINES (VISUAL REQUESTED):\n"
+            "- The student explicitly requested a visual representation. Include a clean, valid ```mermaid diagram "
+            "or ```json:chart specification that directly matches the concepts in context.\n"
+            "- Do not invent fake data or arbitrary nodes.\n"
+            "- Structure your explanation clearly with Markdown.\n"
+            "- Format code with language syntax tags (e.g. ```python), formulas with LaTeX ($inline$ or $$block$$).\n"
+            "- Cite numbered context inline like [1] or [2][3] after the sentences they support."
+        )
+    else:
+        tutor_formatting = (
+            "\nTEACHING FORMATTING GUIDELINES:\n"
+            "- CRITICAL RULE: Do NOT generate any flowchart, mermaid diagram, concept map, or chart specification unless explicitly asked.\n"
+            "- Answer directly and naturally using clear, beautiful Markdown with appropriate headings, bullet points, comparisons, and intuitive analogies.\n"
+            "- Format code with language syntax tags (e.g. ```python), formulas with LaTeX ($inline$ or $$block$$).\n"
+            "- Cite numbered context inline like [1] or [2][3] after the sentences they support."
+        )
 
     prof_dict = s.get("learner_profile")
     profile = LearnerKnowledgeProfile.from_dict(prof_dict)
@@ -613,17 +629,27 @@ def ask(
 
     final_ans = st.get("final", NO_ANSWER)
 
+    q_lower = question.lower()
+    visual_requested = bool(
+        re.search(r"\b(flowchart|diagram|concept\s*map|visualize|visualise|chart|plot|draw|graph|mindmap|mind\s*map)\b", q_lower)
+        or st.get("intent") == "graph"
+    )
+
     # Extract chart data if present in markdown codeblock or returned by tool
     chart_data = None
     if st.get("tool_used") == "generate_chart" and isinstance(st.get("tool_result"), dict):
         chart_data = st.get("tool_result")
-    else:
+    elif visual_requested:
         chart_match = re.search(r"```(?:json:chart|chart)\s*([\s\S]*?)```", final_ans)
         if chart_match:
             try:
                 chart_data = json.loads(chart_match.group(1).strip())
             except Exception:
                 pass
+    else:
+        # Strip unrequested visual/chart blocks from the final answer
+        final_ans = re.sub(r"```(?:json:chart|chart)\s*[\s\S]*?```\n*", "", final_ans).strip()
+        final_ans = re.sub(r"```mermaid\s*[\s\S]*?```\n*", "", final_ans).strip()
 
     return {
         "answer": final_ans,

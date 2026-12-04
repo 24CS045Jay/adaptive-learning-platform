@@ -15,13 +15,19 @@ import json
 import logging
 import threading
 import time
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 log = logging.getLogger("rag.versioning")
 
-REGISTRY_PATH = Path(__file__).resolve().parent.parent / "data" / "document_versions.json"
+REGISTRY_PATH = Path(
+    os.getenv(
+        "DOCUMENT_VERSIONS_PATH",
+        str(Path(__file__).resolve().parent.parent / "data" / "document_versions.json"),
+    )
+)
 
 
 @dataclass

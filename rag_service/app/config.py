@@ -53,6 +53,9 @@ class Settings:
     gemini_embedding_dim: int
     openai_embedding_model: str
     local_embedding_model: str
+    # vector store backend
+    vector_store_backend: str
+    faiss_local_dir: str
     # chroma
     chroma_api_key: str
     chroma_tenant: str
@@ -103,6 +106,8 @@ def get_settings() -> Settings:
         local_embedding_model=os.getenv(
             "LOCAL_EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"
         ),
+        vector_store_backend=os.getenv("VECTOR_STORE_BACKEND", "faiss").strip().lower(),
+        faiss_local_dir=os.getenv("FAISS_LOCAL_DIR", str(_HERE / "faiss_data")),
         chroma_api_key=os.getenv("CHROMA_API_KEY", "").strip(),
         chroma_tenant=os.getenv("CHROMA_TENANT", "").strip(),
         chroma_database=os.getenv("CHROMA_DATABASE", "").strip(),

@@ -20,34 +20,63 @@ export const supabase = createClient(supabaseUrl || "", supabaseKey || "", {
   },
 });
 
+let isConnected = false;
+let lastPingTime = 0;
+
 /**
- * Validates connection to Supabase database by performing a test ping
+ * Health probe for Supabase without leaking secrets or credentials
  */
-export async function connectSupabase() {
+export async function getSupabaseHealth() {
   if (!supabaseUrl || !supabaseKey) {
-    console.error("[Supabase Error] SUPABASE_URL or SUPABASE_ANON_KEY is missing.");
+    return { ok: false, status: "unconfigured", error: "Missing database credentials" };
+  }
+
+  const start = Date.now();
+  try {
+    const { error } = await supabase.from("departments").select("id").limit(1);
+    const latencyMs = Date.now() - start;
+    if (error && error.code !== "PGRST116" && !error.message?.includes("relation")) {
+      return { ok: false, status: "degraded", latencyMs, error: error.message };
+    }
+    isConnected = true;
+    lastPingTime = Date.now();
+    return { ok: true, status: "connected", latencyMs };
+  } catch (err) {
+    isConnected = false;
+    return { ok: false, status: "unreachable", error: err.message || "Connection timed out" };
+  }
+}
+
+/**
+ * Validates connection to Supabase database with exponential backoff retries
+ */
+export async function connectSupabase(maxRetries = 3) {
+  if (!supabaseUrl || !supabaseKey) {
+    console.error("[Supabase Error] SUPABASE_URL or SUPABASE_ANON_KEY is missing in environment variables.");
     return null;
   }
 
-  try {
-    const { data, error } = await supabase.from("departments").select("id").limit(1);
-    if (error) {
-      // If table does not exist yet, still reachable
-      if (error.code === "PGRST116" || error.message?.includes("relation") || error.message?.includes("does not exist")) {
-        console.warn(
-          `[Supabase] Connected to ${supabaseUrl}, but tables are not yet created.\n` +
-          `           Please run the queries in 'supabase_schema.sql' in your Supabase SQL Editor!`
-        );
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const health = await getSupabaseHealth();
+      if (health.ok) {
+        const maskedHost = supabaseUrl.replace(/^https?:\/\//, "").split(".")[0];
+        console.log(`[Supabase] ✅ Connected successfully to project [${maskedHost}...] (latency: ${health.latencyMs}ms)`);
+        isConnected = true;
         return supabase;
       }
-      console.warn(`[Supabase Notice] Connected to ${supabaseUrl} (Response: ${error.message})`);
-      return supabase;
+
+      console.warn(`[Supabase] Connection attempt ${attempt}/${maxRetries} returned status: ${health.status} (${health.error || "no response"})`);
+    } catch (err) {
+      console.warn(`[Supabase] Connection attempt ${attempt}/${maxRetries} failed:`, err.message || err);
     }
 
-    console.log(`[Supabase] ✅ Connected successfully to Supabase: ${supabaseUrl}`);
-    return supabase;
-  } catch (err) {
-    console.error("[Supabase Error] Connection probe failed:", err.message || err);
-    return null;
+    if (attempt < maxRetries) {
+      const delayMs = Math.min(1000 * Math.pow(2, attempt - 1), 5000);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   }
+
+  console.error(`[Supabase Error] Unable to establish database connection after ${maxRetries} attempts.`);
+  return null;
 }

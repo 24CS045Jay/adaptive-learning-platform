@@ -10,7 +10,13 @@ services:
     envVars:
       - key: NODE_VERSION
         value: 22
-      - key: MONGO_URI
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: INTERNAL_SERVICE_TOKEN
         sync: false
       - key: JWT_SECRET
         sync: false
@@ -56,6 +62,10 @@ services:
         value: "3.11.9"
       - key: RAG_ENV
         value: "production"
+      - key: VECTOR_STORE_BACKEND
+        value: "faiss"
+      - key: FAISS_LOCAL_DIR
+        value: "./faiss_data"
       - key: ALLOW_LOCAL_VECTOR_FALLBACK
         value: "false"
       - key: EMBEDDING_MODEL

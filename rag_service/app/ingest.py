@@ -116,9 +116,19 @@ def ingest_document(
         content_hash = reg.compute_hash(raw_bytes) if raw_bytes else ""
 
         identical = reg.find_identical(doc_id, content_hash) if content_hash else None
-        if identical and not metadata.get("force_reingest"):
+        store_chunks = len(store.chunks_of(doc_id)) if identical else 0
+        if identical and store_chunks > 0 and not metadata.get("force_reingest"):
             log.info("Document %s already indexed with hash %s (v%s). Skipping duplicate.", doc_id, content_hash, identical.version_number)
-            _set(doc_id, status="completed", step="done", metrics={"duplicate_skipped": True, "chunks_created": identical.chunk_count})
+            _set(
+                doc_id,
+                status="completed",
+                step="done",
+                metrics={
+                    "duplicate_skipped": True,
+                    "chunks_created": identical.chunk_count,
+                    "vectors_indexed": identical.chunk_count,
+                },
+            )
             return {
                 "documentId": doc_id,
                 "versionId": identical.version_id,

@@ -13,7 +13,7 @@ c = TestClient(app)
 
 def test_health_is_open_and_reports_state():
     r = c.get("/health").json()
-    assert r["chroma_connected"] and r["offline_mode"] and r["vector_store_mode"] == "chroma_local"
+    assert r["chroma_connected"] and r["offline_mode"] and r["vector_store_mode"] in ("chroma_local", "faiss")
 
 
 @pytest.mark.parametrize("method,path", [("post", "/query"), ("post", "/ingest"), ("get", "/documents/x/chunks"), ("post", "/delete-document")])

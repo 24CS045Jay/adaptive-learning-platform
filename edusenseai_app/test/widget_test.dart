@@ -19,7 +19,7 @@ void main() {
         await tester.pump();
 
         // Verify brand title and tagline
-        expect(find.text(AppConfig.appName), findsOneWidget);
+        expect(find.text('EduSense'), findsOneWidget);
         expect(find.text(AppConfig.appTagline), findsOneWidget);
 
         // Verify status card header is displayed

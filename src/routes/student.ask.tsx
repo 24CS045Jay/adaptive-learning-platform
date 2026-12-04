@@ -22,6 +22,10 @@ import {
   Maximize2,
   Copy,
   Check,
+  Square,
+  RotateCcw,
+  Play,
+  RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
@@ -123,6 +127,8 @@ interface ChatMessage {
     subtopic?: string;
   } | null;
   learning_intent?: any;
+  interrupted?: boolean;
+  isStreaming?: boolean;
 }
 
 interface ChatSession {
@@ -452,11 +458,15 @@ function ChatMessageBubble({
   onSourceClick,
   onFollowUpClick,
   onRetry,
+  onContinue,
+  onRegenerate,
 }: {
   msg: ChatMessage;
   onSourceClick: (s: SourceChip) => void;
   onFollowUpClick?: (text: string) => void;
   onRetry?: () => void;
+  onContinue?: () => void;
+  onRegenerate?: () => void;
   onProfileUpdate?: () => void;
 }) {
   const [rated, setRated] = useState<"up" | "down" | null>(null);
@@ -541,7 +551,40 @@ function ChatMessageBubble({
                 }
               }}
             />
+            {msg.isStreaming && (
+              <span className="inline-block h-3.5 w-1.5 ml-1 bg-blue-600 animate-pulse align-middle rounded-xs" />
+            )}
           </div>
+
+          {/* Interrupted Answer Notice with Continue & Regenerate Controls */}
+          {msg.interrupted && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-xs text-amber-900 my-2">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Square className="h-3.5 w-3.5 fill-amber-700 text-amber-700" />
+                <span>Response generation was stopped.</span>
+              </span>
+              <div className="flex items-center gap-2">
+                {onContinue && (
+                  <button
+                    type="button"
+                    onClick={onContinue}
+                    className="flex items-center gap-1 rounded-md bg-amber-600 hover:bg-amber-700 px-2.5 py-1 text-xs font-semibold text-white transition shadow-2xs"
+                  >
+                    <Play className="h-3 w-3 fill-white" /> Continue
+                  </button>
+                )}
+                {onRegenerate && (
+                  <button
+                    type="button"
+                    onClick={onRegenerate}
+                    className="flex items-center gap-1 rounded-md border border-amber-400 bg-white hover:bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800 transition"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Regenerate
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Dedicated Chart visualization */}
           {!isEscalated && msg.chart && <ChartRenderer spec={msg.chart} />}
@@ -670,6 +713,16 @@ function ChatMessageBubble({
                 >
                   <ThumbsDown className="h-3 w-3" /> No
                 </button>
+                {onRegenerate && (
+                  <button
+                    type="button"
+                    onClick={onRegenerate}
+                    className="flex items-center gap-1 rounded-md border border-slate-200 px-2 py-0.5 text-[11px] text-slate-500 hover:bg-slate-50 hover:text-slate-800 transition"
+                    title="Regenerate answer"
+                  >
+                    <RotateCcw className="h-3 w-3" /> Retry
+                  </button>
+                )}
               </div>
               <span className="text-[10.5px] text-slate-400">{msg.timestamp}</span>
             </div>
@@ -843,40 +896,131 @@ function AskTutorPage() {
     }
   };
 
-  const handleSend = async (overrideQuery?: string) => {
-    const q = (overrideQuery ?? input).trim();
-    if (!q || isProcessing) return;
+  const currentAbortControllerRef = useRef<AbortController | null>(null);
 
-    if (!overrideQuery) setInput("");
+  const handleStop = () => {
+    if (currentAbortControllerRef.current) {
+      currentAbortControllerRef.current.abort();
+      currentAbortControllerRef.current = null;
+    }
+    setIsProcessing(false);
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id !== activeSessionId) return s;
+        const msgs = [...s.messages];
+        const lastIdx = msgs.length - 1;
+        if (lastIdx >= 0 && msgs[lastIdx].role === "ai") {
+          msgs[lastIdx] = {
+            ...msgs[lastIdx],
+            interrupted: true,
+            isStreaming: false,
+          };
+        }
+        return { ...s, messages: msgs };
+      })
+    );
+    toast.info("Generation stopped.");
+  };
 
-    const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    const userMsg: ChatMessage = {
-      id: `msg_user_${Date.now()}`,
-      role: "user",
-      text: q,
-      timestamp: timeStr,
-    };
+  const handleContinue = async () => {
+    await handleSend("continue", true);
+  };
+
+  const handleRegenerate = async () => {
+    const currentSession = sessions.find((s) => s.id === activeSessionId) || sessions[0];
+    const userMsgs = currentSession.messages.filter((m) => m.role === "user");
+    const lastUserPrompt = userMsgs[userMsgs.length - 1]?.text;
+    if (!lastUserPrompt) return;
 
     setSessions((prev) =>
       prev.map((s) => {
         if (s.id !== activeSessionId) return s;
-        const newTitle = s.messages.length === 0 ? q.slice(0, 32) + (q.length > 32 ? "…" : "") : s.title;
-        return { ...s, title: newTitle, messages: [...s.messages, userMsg] };
+        const msgs = [...s.messages];
+        if (msgs.length > 0 && msgs[msgs.length - 1].role === "ai") {
+          msgs.pop();
+        }
+        return { ...s, messages: msgs };
       })
     );
 
-    addQuery({
-      student: user?.name ?? "Student",
-      subject: selectedSubjectName,
-      question: q,
-      createdAt: "Just now",
-    });
+    await handleSend(lastUserPrompt, false, true);
+  };
+
+  const handleSend = async (overrideQuery?: string, isContinuation = false, isRegeneration = false) => {
+    // Interruption support: if generation is active, abort it cleanly before launching new query
+    if (isProcessing && currentAbortControllerRef.current) {
+      currentAbortControllerRef.current.abort();
+      currentAbortControllerRef.current = null;
+    }
+
+    const q = (overrideQuery ?? input).trim();
+    if (!q && !isContinuation) return;
+
+    if (!overrideQuery) setInput("");
+
+    const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const userMsgId = `msg_user_${Date.now()}`;
+    const aiMsgId = `msg_ai_${Date.now()}`;
+
+    if (!isContinuation && !isRegeneration) {
+      const userMsg: ChatMessage = {
+        id: userMsgId,
+        role: "user",
+        text: q,
+        timestamp: timeStr,
+      };
+
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSessionId) return s;
+          const newTitle = s.messages.length === 0 ? q.slice(0, 32) + (q.length > 32 ? "…" : "") : s.title;
+          return { ...s, title: newTitle, messages: [...s.messages, userMsg] };
+        })
+      );
+
+      addQuery({
+        student: user?.name ?? "Student",
+        subject: selectedSubjectName,
+        question: q,
+        createdAt: "Just now",
+      });
+    }
+
+    // Set up placeholder streaming AI message
+    if (!isContinuation) {
+      const placeholderAiMsg: ChatMessage = {
+        id: aiMsgId,
+        role: "ai",
+        text: "",
+        isStreaming: true,
+        timestamp: timeStr,
+      };
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSessionId) return s;
+          return { ...s, messages: [...s.messages, placeholderAiMsg] };
+        })
+      );
+    } else {
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSessionId) return s;
+          const msgs = [...s.messages];
+          const lastIdx = msgs.length - 1;
+          if (lastIdx >= 0 && msgs[lastIdx].role === "ai") {
+            msgs[lastIdx] = { ...msgs[lastIdx], isStreaming: true, interrupted: false };
+          }
+          return { ...s, messages: msgs };
+        })
+      );
+    }
 
     setIsProcessing(true);
-    let apiResp: ApiResponse | null = null;
+    const controller = new AbortController();
+    currentAbortControllerRef.current = controller;
 
     try {
-      const res = await fetch(`${API_BASE}/api/tutor/ask`, {
+      const streamRes = await fetch(`${API_BASE}/api/tutor/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -892,72 +1036,152 @@ function AskTutorPage() {
           mode: selectedMode,
           response_language: selectedLanguage,
           learner_level: learnerLevel,
+          continuationOf: isContinuation ? activeSession.mongoId || activeSession.id : undefined,
         }),
+        signal: controller.signal,
       });
 
-      if (res.ok) {
-        apiResp = (await res.json()) as ApiResponse;
-        addQuery({
-          student: user?.name || "Student",
-          subject: selectedSubjectName || "General",
-          question: q,
-          confidence: apiResp ? Math.round((apiResp.confidence || 0.92) * 100) : 92,
-          escalated: Boolean(apiResp?.escalated),
-          createdAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-        });
-        refreshQueries().catch(() => {});
+      if (!streamRes.ok || !streamRes.body) {
+        throw new Error(`Streaming request returned HTTP ${streamRes.status}`);
       }
-    } catch (e) {
-      console.warn("[Ask Tutor] Request error:", e);
+
+      const reader = streamRes.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let accumulatedText = "";
+      let metadata: any = null;
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || !trimmed.startsWith("data:")) continue;
+          const rawData = trimmed.replace(/^data:\s*/, "");
+          if (rawData === "[DONE]") break;
+
+          try {
+            const parsed = JSON.parse(rawData);
+            if (parsed.type === "token" && parsed.text) {
+              accumulatedText += parsed.text;
+              const currentChunk = accumulatedText;
+              setSessions((prev) =>
+                prev.map((s) => {
+                  if (s.id !== activeSessionId) return s;
+                  const msgs = [...s.messages];
+                  const lastIdx = msgs.length - 1;
+                  if (lastIdx >= 0 && msgs[lastIdx].role === "ai") {
+                    msgs[lastIdx] = {
+                      ...msgs[lastIdx],
+                      text: isContinuation
+                        ? `${msgs[lastIdx].text.trim()} ${currentChunk}`
+                        : currentChunk,
+                      isStreaming: true,
+                    };
+                  }
+                  return { ...s, messages: msgs };
+                })
+              );
+            } else if (parsed.type === "done") {
+              metadata = parsed;
+            }
+          } catch { }
+        }
+      }
+
+      // Finalize with metadata
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== activeSessionId) return s;
+          const msgs = [...s.messages];
+          const lastIdx = msgs.length - 1;
+          if (lastIdx >= 0 && msgs[lastIdx].role === "ai") {
+            msgs[lastIdx] = {
+              ...msgs[lastIdx],
+              text: accumulatedText || msgs[lastIdx].text || metadata?.answer || "",
+              isStreaming: false,
+              interrupted: false,
+              sources: metadata?.sources ?? msgs[lastIdx].sources ?? [],
+              visual: metadata?.visual ?? null,
+              chart: metadata?.chart ?? null,
+              confidence: metadata?.confidence ?? 0.85,
+              escalated: metadata?.escalated ?? false,
+              grounded: metadata?.grounded ?? true,
+              follow_up: metadata?.follow_up ?? [],
+              understanding_check: metadata?.understanding_check ?? null,
+              tool_used: metadata?.tool_used ?? null,
+            };
+          }
+          return {
+            ...s,
+            mongoId: metadata?.conversationId || s.mongoId,
+            messages: msgs,
+          };
+        })
+      );
+    } catch (err: any) {
+      if (err.name === "AbortError") {
+        return;
+      }
+      console.warn("[Ask Tutor] Stream error, falling back to synchronous /ask:", err);
+
+      try {
+        const fallbackRes = await fetch(`${API_BASE}/api/tutor/ask`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(user?.token ? { Authorization: `Bearer ${user.token}` } : {}),
+            ...(user?.id ? { "x-user-id": user.id } : {}),
+            ...(user?.role ? { "x-user-role": user.role } : {}),
+          },
+          body: JSON.stringify({
+            subjectId: selectedSubjectId || firstSubject?.id || undefined,
+            subjectCode: selectedSubjectCode || firstSubject?.code || "CSUC301",
+            question: q,
+            conversationId: activeSession.mongoId,
+            mode: selectedMode,
+            response_language: selectedLanguage,
+            learner_level: learnerLevel,
+          }),
+        });
+
+        if (fallbackRes.ok) {
+          const apiResp = (await fallbackRes.json()) as ApiResponse;
+          setSessions((prev) =>
+            prev.map((s) => {
+              if (s.id !== activeSessionId) return s;
+              const msgs = [...s.messages];
+              const lastIdx = msgs.length - 1;
+              if (lastIdx >= 0 && msgs[lastIdx].role === "ai") {
+                msgs[lastIdx] = {
+                  ...msgs[lastIdx],
+                  text: apiResp.answer,
+                  isStreaming: false,
+                  sources: apiResp.sources ?? [],
+                  visual: apiResp.visual ?? null,
+                  chart: apiResp.chart ?? null,
+                  confidence: apiResp.confidence,
+                  escalated: apiResp.escalated,
+                  grounded: apiResp.grounded,
+                  follow_up: apiResp.follow_up,
+                  understanding_check: apiResp.understanding_check,
+                };
+              }
+              return { ...s, mongoId: apiResp.conversationId || s.mongoId, messages: msgs };
+            })
+          );
+        }
+      } catch {
+        toast.error("Tutoring service offline. Please try again.");
+      }
+    } finally {
+      setIsProcessing(false);
+      currentAbortControllerRef.current = null;
     }
-
-    if (!apiResp) {
-      apiResp = {
-        answer:
-          "The academic tutoring service is currently processing offline. Please ensure the course backend service is active.",
-        worked_example: null,
-        visual: null,
-        chart: null,
-        escalated: true,
-        confidence: 0,
-        sources: [],
-      };
-    }
-
-    const aiMsg: ChatMessage = {
-      id: `msg_ai_${Date.now()}`,
-      role: "ai",
-      text: apiResp.answer,
-      worked_example: apiResp.worked_example || null,
-      visual: apiResp.visual || null,
-      chart: apiResp.chart || null,
-      timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      escalated: apiResp.escalated,
-      confidence: apiResp.confidence,
-      sources: apiResp.sources ?? [],
-      provider: apiResp.provider ?? null,
-      grounded: apiResp.grounded,
-      mode: apiResp.mode,
-      intent: apiResp.intent,
-      agent_trace: apiResp.agent_trace,
-      follow_up: apiResp.follow_up,
-      response_language: selectedLanguage,
-      learner_level: learnerLevel,
-      tool_used: (apiResp as any)?.tool_used ?? null,
-      understanding_check: (apiResp as any)?.understanding_check ?? null,
-    };
-
-    setSessions((prev) =>
-      prev.map((s) => {
-        if (s.id !== activeSessionId) return s;
-        return {
-          ...s,
-          mongoId: apiResp?.conversationId || s.mongoId,
-          messages: [...s.messages, aiMsg],
-        };
-      })
-    );
-    setIsProcessing(false);
   };
 
   return (
@@ -1174,20 +1398,32 @@ function AskTutorPage() {
                       const last = userMsgs[userMsgs.length - 1];
                       if (last) handleSend(last.text);
                     }}
+                    onContinue={handleContinue}
+                    onRegenerate={handleRegenerate}
                   />
                 ))
               )}
 
-              {/* Progressive Loading State */}
+              {/* Progressive Generating Indicator */}
               {isProcessing && (
-                <div className="flex items-center gap-3 rounded-lg border border-blue-100 bg-blue-50/50 p-3 max-w-md text-xs text-blue-900">
-                  <div className="flex h-6 w-6 items-center justify-center rounded-md bg-blue-600 text-white animate-spin">
-                    ⏳
+                <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50/70 p-3 max-w-lg text-xs text-blue-900 shadow-2xs">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex h-2.5 w-2.5 rounded-full bg-blue-600 animate-ping" />
+                    <div>
+                      <div className="font-bold flex items-center gap-1.5">
+                        <span>Synthesizing Adaptive Explanation…</span>
+                      </div>
+                      <div className="text-[11px] text-blue-700">Verifying syllabus grounding from course notes.</div>
+                    </div>
                   </div>
-                  <div className="space-y-0.5">
-                    <div className="font-bold">Verifying Curriculum Passages…</div>
-                    <div className="text-[11px] text-blue-700">Synthesizing grounded explanation from syllabus chunks.</div>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-xs font-semibold text-white transition shadow-xs"
+                    title="Stop generation"
+                  >
+                    <Square className="h-3 w-3 fill-white" /> Stop
+                  </button>
                 </div>
               )}
 
@@ -1201,8 +1437,11 @@ function AskTutorPage() {
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSend()}
-                  placeholder={`Ask a question in ${selectedSubjectName || "your subject"}…`}
-                  disabled={isProcessing}
+                  placeholder={
+                    isProcessing
+                      ? "Type a new question to interrupt and redirect…"
+                      : `Ask a question in ${selectedSubjectName || "your subject"}…`
+                  }
                   className="flex-1 bg-transparent text-xs sm:text-sm text-slate-900 outline-none placeholder:text-slate-400"
                 />
 
@@ -1214,15 +1453,27 @@ function AskTutorPage() {
                   disabled={isProcessing}
                 />
 
-                <button
-                  type="button"
-                  onClick={() => handleSend()}
-                  disabled={!input.trim() || isProcessing}
-                  className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-700 text-white disabled:opacity-40 hover:bg-blue-800 transition shrink-0"
-                  aria-label="Send academic query"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                </button>
+                {isProcessing ? (
+                  <button
+                    type="button"
+                    onClick={handleStop}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white font-medium text-xs transition shadow-xs shrink-0"
+                    title="Stop generation"
+                  >
+                    <Square className="h-3 w-3 fill-white" />
+                    <span>Stop</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleSend()}
+                    disabled={!input.trim()}
+                    className="flex h-8 w-8 items-center justify-center rounded-md bg-blue-700 text-white disabled:opacity-40 hover:bg-blue-800 transition shrink-0"
+                    aria-label="Send academic query"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             </div>
           </div>
