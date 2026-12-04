@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/edusense_logo.dart';
 import '../../providers/auth_provider.dart';
+import '../landing/app_landing_screen.dart';
 import '../welcome/welcome_screen.dart';
 import 'forgot_password_dialog.dart';
 import 'google_sign_in_modal.dart';
@@ -71,16 +73,8 @@ class _LoginScreenState extends State<LoginScreen> {
     );
 
     if (!mounted) return;
-
-    if (!success && authProvider.errorMessage != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(authProvider.errorMessage!),
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    }
+    // Note: Inline error banner in build() displays errorMessage cleanly
+    // without showing a duplicate bottom SnackBar that overlaps footer buttons.
   }
 
   @override
@@ -106,55 +100,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   children: [
                     const SizedBox(height: 12),
 
-                    // Brand Icon & Identity
-                    Center(
-                      child: Container(
-                        width: 72,
-                        height: 72,
-                        decoration: BoxDecoration(
-                          gradient: AppColors.brandGradient,
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: AppColors.primary.withAlpha(45),
-                              blurRadius: 18,
-                              offset: const Offset(0, 8),
-                            ),
-                          ],
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.school_rounded,
-                            color: Colors.white,
-                            size: 40,
-                          ),
-                        ),
+                    // Authentic EduSense AI Emblem & Typography
+                    const Center(
+                      child: EduSenseLogo(
+                        size: EduSenseMarkSize.lg,
+                        isVertical: true,
+                        showSubtitle: true,
                       ),
                     ),
-                    const SizedBox(height: 16),
-
-                    // App Title
-                    Text(
-                      AppConfig.appName,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.navy,
-                        letterSpacing: -0.5,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      AppConfig.appTagline,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 28),
+                    const SizedBox(height: 20),
 
                     // Role Selector Tabs (Student / Faculty / Admin)
                     Container(
@@ -487,30 +441,29 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
 
-                    // Diagnostic link for backend status
+                    // Cinematic Animated Landing Page Explorer
                     Center(
                       child: TextButton.icon(
                         onPressed: () {
                           Navigator.of(context).push(
                             MaterialPageRoute<void>(
-                              builder:
-                                  (_) => const WelcomeScreen(autoCheck: true),
+                              builder: (_) => const AppLandingScreen(),
                             ),
                           );
                         },
                         icon: const Icon(
-                          Icons.wifi_tethering_rounded,
+                          Icons.auto_awesome_rounded,
                           size: 15,
-                          color: AppColors.textTertiary,
+                          color: AppColors.primary,
                         ),
                         label: const Text(
-                          'Backend Diagnostics & Status',
+                          'Explore EduSense AI Platform Features',
                           style: TextStyle(
-                            fontSize: 12,
-                            color: AppColors.textTertiary,
-                            fontWeight: FontWeight.w500,
+                            fontSize: 12.5,
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                       ),

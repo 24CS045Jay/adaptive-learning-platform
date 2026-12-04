@@ -83,19 +83,103 @@ export const MOCK_USERS: MockUser[] = [];
 
 // ─── Auth Operations ──────────────────────────────────────────────────────────
 
+const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
+
 export function requestPasswordReset(email: string): boolean {
   return true;
 }
 
-export function changePassword(
+export async function changePassword(
   email: string,
   currentPw: string,
   newPw: string,
-): { ok: boolean; error?: string } {
-  return { ok: true };
-}
+  token?: string,
+): Promise<{ ok: boolean; token?: string; user?: any; error?: string }> {
+  const cleanEmail = email.trim().toLowerCase();
 
-const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:5000";
+  // Step 1: Call Express Backend change-password endpoint
+  try {
+    const response = await fetch(`${API_BASE}/api/auth/change-password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        email: cleanEmail,
+        currentPassword: currentPw,
+        newPassword: newPw,
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (response.ok) {
+      appendAudit(cleanEmail, "PASSWORD_CHANGE", cleanEmail);
+      return { ok: true, token: data.token, user: data.user };
+    }
+    if (response.status === 400 || response.status === 401 || response.status === 404) {
+      return { ok: false, error: data.error || "Failed to update password." };
+    }
+  } catch (err: any) {
+    console.warn("[AuthStore] Backend API unreachable, trying direct Supabase connection:", err.message);
+  }
+
+  // Step 2: Direct Supabase Database Fallback
+  try {
+    const { data: user, error: fetchErr } = await supabase
+      .from("users")
+      .select("*")
+      .eq("email", cleanEmail)
+      .maybeSingle();
+
+    if (fetchErr || !user) {
+      return { ok: false, error: "User account not found." };
+    }
+
+    const storedHash = user.password_hash || user.passwordHash;
+    if (!storedHash) {
+      return { ok: false, error: "User credentials corrupted. Please contact administrator." };
+    }
+
+    const isMatch = bcrypt.compareSync(currentPw, storedHash);
+    if (!isMatch) {
+      return { ok: false, error: "Incorrect current password." };
+    }
+
+    const salt = bcrypt.genSaltSync(10);
+    const passwordHash = bcrypt.hashSync(newPw, salt);
+
+    const { data: updated, error: updateErr } = await supabase
+      .from("users")
+      .update({
+        password_hash: passwordHash,
+        must_change_password: false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", user.id)
+      .select()
+      .maybeSingle();
+
+    if (updateErr) {
+      return { ok: false, error: updateErr.message || "Failed to update password in database." };
+    }
+
+    appendAudit(cleanEmail, "PASSWORD_CHANGE", cleanEmail);
+    return {
+      ok: true,
+      user: {
+        id: updated?.id || user.id,
+        name: updated?.name || user.name,
+        email: updated?.email || user.email,
+        role: updated?.role || user.role,
+        departmentId: updated?.department_id || user.departmentId,
+        mustChangePassword: false,
+      },
+    };
+  } catch (dbErr: any) {
+    return { ok: false, error: dbErr.message || "Database connection error." };
+  }
+}
 
 /**
  * Send 6-digit verification code to user's email via Gmail SMTP backend

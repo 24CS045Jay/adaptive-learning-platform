@@ -18,19 +18,30 @@ The repository includes `render.yaml` with two web services:
 
 In Render, choose **New → Blueprint**, select this GitHub repository, and deploy the blueprint. Set these secret values in the API service without committing them:
 
-| Variable                | Value                                                  |
-| ----------------------- | ------------------------------------------------------ |
-| `MONGO_URI`             | MongoDB Atlas connection string                        |
-| `JWT_SECRET`            | Long random production secret                          |
-| `GEMINI_API_KEY`        | Gemini API key, if enabled                             |
-| `GROQ_API_KEY`          | Groq fallback key, if enabled                          |
-| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name                                  |
-| `CLOUDINARY_API_KEY`    | Cloudinary API key                                     |
-| `CLOUDINARY_API_SECRET` | Cloudinary API secret                                  |
-| `FRONTEND_URL`          | Final Vercel URL                                       |
-| `CORS_ORIGINS`          | Final Vercel URL; add preview origins only if required |
+| Variable                   | Value                                                  |
+| -------------------------- | ------------------------------------------------------ |
+| `SUPABASE_URL`             | Supabase project URL (`https://<project-ref>.supabase.co`) |
+| `SUPABASE_ANON_KEY`        | Supabase public anon key                               |
+| `SUPABASE_SERVICE_ROLE_KEY`| Supabase service role key (for backend writes)         |
+| `INTERNAL_SERVICE_TOKEN`   | Secure shared secret between Node API and Python RAG   |
+| `JWT_SECRET`               | Long random production secret                          |
+| `GEMINI_API_KEY`           | Gemini API key, if enabled                             |
+| `GROQ_API_KEY`             | Groq fallback key, if enabled                          |
+| `BREVO_API_KEY`            | Brevo transactional email API key                      |
+| `BREVO_SENDER_EMAIL`       | Verified sender email (e.g. `ladvajay15@gmail.com`)    |
+| `CLOUDINARY_CLOUD_NAME`    | Cloudinary cloud name                                  |
+| `CLOUDINARY_API_KEY`       | Cloudinary API key                                     |
+| `CLOUDINARY_API_SECRET`    | Cloudinary API secret                                  |
+| `FRONTEND_URL`             | Final Vercel URL (`https://<app>.vercel.app`)          |
+| `CORS_ORIGINS`             | Final Vercel URL; add preview origins only if required |
 
 After the RAG service is created, confirm `RAG_SERVICE_URL` resolves to its public Render URL. The Blueprint can supply the service host automatically; the backend normalizes host-only values to HTTPS.
+ 
+### Vector Store Configuration (FAISS vs Chroma Cloud)
+
+The RAG service supports modular retrieval with either **FAISS** (`VECTOR_STORE_BACKEND=faiss`) or **Chroma Cloud** (`VECTOR_STORE_BACKEND=chroma`):
+- **FAISS (Default)**: Uses exact inner-product search (`IndexFlatIP` + `IndexIDMap2`) with L2-normalized vectors. It builds indexes 11.9x faster and consumes 19x less disk space than Chroma. On Render free tier, the index persists in `./faiss_data` and can rebuild automatically from uploaded documents, or attach a Render Persistent Disk for durable storage across restarts.
+- **Chroma Cloud (Rollback Option)**: Set `VECTOR_STORE_BACKEND=chroma` with `CHROMA_API_KEY`, `CHROMA_TENANT`, and `CHROMA_DATABASE` to route queries to Chroma Cloud without code changes.
 
 ## Vercel setup
 

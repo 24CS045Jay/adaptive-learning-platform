@@ -40,7 +40,7 @@ interface AuthContextValue {
   logout: () => void;
   sendPasswordReset: (email: string) => Promise<{ ok: boolean; error?: string }> | { ok: boolean; error?: string };
   sendOtp: (email: string, name?: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
-  changePassword: (currentPw: string, newPw: string) => { ok: boolean; error?: string };
+  changePassword: (currentPw: string, newPw: string) => Promise<{ ok: boolean; error?: string }>;
   clearMustChangePw: () => void;
   updateProfile: (updates: {
     name?: string;
@@ -186,11 +186,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           role: data.user.role,
           departmentId: data.user.departmentId,
           token: data.token,
-          mustChangePassword: false,
+          mustChangePassword: Boolean(data.user?.mustChangePassword),
         };
 
         saveActiveUser(authUser);
-        return { ok: true, mustChangePassword: false };
+        return { ok: true, mustChangePassword: Boolean(data.user?.mustChangePassword) };
       } catch (error) {
         console.warn("[Auth] Backend fetch failed. Attempting direct Supabase database login:", error);
         const directResult = await directSupabaseLogin(role, email, password);
@@ -367,9 +367,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const changePassword = useCallback(
-    (currentPw: string, newPw: string): { ok: boolean; error?: string } => {
+    async (currentPw: string, newPw: string): Promise<{ ok: boolean; error?: string }> => {
       if (!user) return { ok: false, error: "Not logged in." };
-      return storeCPw(user.email, currentPw, newPw);
+      const result = await storeCPw(user.email, currentPw, newPw, user.token);
+      if (result.ok) {
+        setUser((prev) => {
+          if (!prev) return prev;
+          const updated: AuthUser = {
+            ...prev,
+            token: result.token || prev.token,
+            mustChangePassword: false,
+          };
+          persistUser(updated);
+          return updated;
+        });
+        return { ok: true };
+      }
+      return { ok: false, error: result.error || "Failed to update password." };
     },
     [user],
   );

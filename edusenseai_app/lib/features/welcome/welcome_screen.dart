@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/config/app_config.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/widgets/edusense_logo.dart';
 import '../../providers/connectivity_provider.dart';
 
 /// Responsive mobile welcome and foundation status screen for EduSense AI.
@@ -48,7 +49,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
                 children: [
                   const SizedBox(height: 12),
                   _buildBrandHero(),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 20),
                   _buildConnectivityCard(connectivity),
                   const SizedBox(height: 24),
                   _buildPlatformRolesSection(),
@@ -65,49 +66,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
   /// App logo, title, and brand tagline hero
   Widget _buildBrandHero() {
-    return Column(
-      children: [
-        Container(
-          width: 84,
-          height: 84,
-          decoration: BoxDecoration(
-            gradient: AppColors.brandGradient,
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primary.withAlpha(50),
-                blurRadius: 18,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: const Center(
-            child: Icon(Icons.school_rounded, color: Colors.white, size: 44),
-          ),
-        ),
-        const SizedBox(height: 18),
-        Text(
-          AppConfig.appName,
-          style: const TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w800,
-            color: AppColors.navy,
-            letterSpacing: -0.5,
-          ),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          AppConfig.appTagline,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w500,
-            color: AppColors.textSecondary,
-            height: 1.35,
-          ),
-          textAlign: TextAlign.center,
-        ),
-      ],
+    return const Center(
+      child: EduSenseLogo(
+        size: EduSenseMarkSize.xl,
+        isVertical: true,
+        showSubtitle: true,
+      ),
     );
   }
 

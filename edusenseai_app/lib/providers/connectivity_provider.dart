@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import '../core/config/app_config.dart';
 import '../core/network/api_client.dart';
 import '../models/health_response.dart';
 import '../services/health_service.dart';
@@ -52,8 +53,9 @@ class ConnectivityProvider extends ChangeNotifier {
     }
   }
 
-  /// Allows updating the base URL dynamically (e.g. for testing with physical phone IP).
+  /// Allows updating the base URL dynamically (e.g. for testing with physical phone IP, emulator, or Render).
   void setBaseUrl(String newBaseUrl) {
+    AppConfig.setCustomBaseUrl(newBaseUrl);
     _apiClient.updateBaseUrl(newBaseUrl);
     checkConnectivity();
   }

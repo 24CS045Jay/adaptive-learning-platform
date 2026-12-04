@@ -1,7 +1,7 @@
 import "dotenv/config";
 import express from "express";
 import cors from "cors";
-import { connectSupabase } from "./db/supabase.js";
+import { connectSupabase, getSupabaseHealth } from "./db/supabase.js";
 
 import authRoutes from "./routes/auth.js";
 import userRoutes from "./routes/users.js";
@@ -39,6 +39,8 @@ const defaultOrigins = [
   "http://127.0.0.1:8080",
   "http://127.0.0.1:8081",
   "http://127.0.0.1:5173",
+  "http://10.0.2.2:5000",
+  "http://10.0.2.2:8080",
 ];
 
 const customOrigins = (process.env.CORS_ORIGINS || process.env.FRONTEND_URL || "")
@@ -57,10 +59,22 @@ if (!fs.existsSync(uploadsDir)) {
 }
 
 // Middlewares
+const vercelPattern = /^https:\/\/(edusense|adaptive-learning)[a-z0-9-]*\.vercel\.app$/i;
+
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin || allowedOrigins.includes("*") || allowedOrigins.includes(origin) || origin.startsWith("http://localhost:") || origin.startsWith("http://127.0.0.1:") || origin.endsWith(".vercel.app")) {
+      if (
+        !origin ||
+        allowedOrigins.includes("*") ||
+        allowedOrigins.includes(origin) ||
+        origin.startsWith("http://localhost:") ||
+        origin.startsWith("http://127.0.0.1:") ||
+        origin.startsWith("http://10.0.2.2:") ||
+        origin.startsWith("http://192.168.") ||
+        origin.startsWith("http://10.") ||
+        vercelPattern.test(origin)
+      ) {
         return callback(null, true);
       }
       return callback(new Error(`CORS origin not allowed: ${origin}`));
@@ -98,21 +112,28 @@ app.get("/", (req, res) => {
 });
 
 // Healthcheck & Readiness
-app.get("/api/health", (req, res) => {
-  res.json({
-    status: "ok",
+app.get("/api/health", async (req, res) => {
+  const dbHealth = await getSupabaseHealth();
+  const isHealthy = dbHealth.ok;
+  res.status(isHealthy ? 200 : 503).json({
+    status: isHealthy ? "ok" : "degraded",
     service: "EduSense AI Platform Backend",
+    database: dbHealth.status,
+    database_latency_ms: dbHealth.latencyMs,
     rag_service: configuredRagServiceUrl,
     timestamp: new Date().toISOString(),
   });
 });
 
-app.get("/api/ready", (req, res) => {
-  res.json({
-    ready: true,
+app.get("/api/ready", async (req, res) => {
+  const dbHealth = await getSupabaseHealth();
+  const isReady = dbHealth.ok;
+  res.status(isReady ? 200 : 503).json({
+    ready: isReady,
     service: "EduSense AI",
     subsystems: {
-      auth: "ready",
+      database: dbHealth.ok ? "ready" : "unavailable",
+      auth: dbHealth.ok ? "ready" : "degraded",
       rag_gateway: "ready",
       teams_meetings: "ready",
       adaptive_engine: "ready",

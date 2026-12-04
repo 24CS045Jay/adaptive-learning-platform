@@ -16,6 +16,7 @@ from langchain_core.documents import Document
 
 from app.config import get_settings
 from app.providers import embedding_id, get_embeddings
+from app.vector_store import BaseVectorStore
 
 log = logging.getLogger("rag.store")
 
@@ -49,7 +50,7 @@ def _retry(fn, tries: int = 4, base: float = 1.5):
     raise last  # type: ignore[misc]
 
 
-class ChromaStore:
+class ChromaStore(BaseVectorStore):
     def __init__(self) -> None:
         s = get_settings()
         self.mode = "chroma_cloud" if s.use_chroma_cloud else "chroma_local"
@@ -150,11 +151,10 @@ class ChromaStore:
                 for i in range(0, len(ids), 200):
                     self.collection.delete(ids=ids[i : i + 200])
             self.version += 1
-            return len(ids)
-
+        return len(ids)
 
     # ---- read ----
-    def dense_search(self, query: str, k: int, where: Optional[dict]) -> List[Tuple[Document, float]]:
+    def dense_search(self, query: str, k: int, where: Optional[dict] = None) -> List[Tuple[Document, float]]:
         n = self.collection.count()
         if n == 0:
             return []
@@ -170,7 +170,7 @@ class ChromaStore:
             out.append((Document(page_content=doc, metadata=meta), max(0.0, 1.0 - float(dist))))
         return out
 
-    def fetch(self, where: Optional[dict], limit: int = 5000) -> List[Document]:
+    def fetch(self, where: Optional[dict] = None, limit: int = 5000) -> List[Document]:
         """Fetch all chunks matching a filter (used to build the BM25 corpus)."""
         docs: List[Document] = []
         offset = 0
@@ -202,12 +202,39 @@ class ChromaStore:
         except Exception:
             return False
 
+    def persist(self) -> None:
+        """Chroma PersistentClient handles disk persistence automatically."""
+        pass
 
-_store: Optional[ChromaStore] = None
+    def rebuild_index(self) -> int:
+        """Chroma persistent collection rebuild if needed."""
+        return self.count()
 
 
-def get_store(force_new: bool = False) -> ChromaStore:
-    global _store
-    if _store is None or force_new:
-        _store = ChromaStore()
-    return _store
+_chroma_store: Optional[ChromaStore] = None
+_faiss_store: Optional[BaseVectorStore] = None
+
+
+def get_chroma_store(force_new: bool = False) -> ChromaStore:
+    global _chroma_store
+    if _chroma_store is None or force_new:
+        _chroma_store = ChromaStore()
+    return _chroma_store
+
+
+def get_faiss_store(force_new: bool = False) -> BaseVectorStore:
+    global _faiss_store
+    if _faiss_store is None or force_new:
+        from app.faiss_store import FAISSStore
+        _faiss_store = FAISSStore()
+    return _faiss_store
+
+
+def get_store(force_new: bool = False) -> BaseVectorStore:
+    """Return the active vector store based on VECTOR_STORE_BACKEND setting ('faiss' or 'chroma')."""
+    s = get_settings()
+    backend = s.vector_store_backend.lower()
+    if backend == "faiss":
+        return get_faiss_store(force_new=force_new)
+    return get_chroma_store(force_new=force_new)
+

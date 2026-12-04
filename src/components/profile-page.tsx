@@ -80,10 +80,10 @@ export function ProfilePage({ role }: { role: Role }) {
     setPwError(null);
     setPwSuccess(false);
     if (newPw !== confirmPw) { setPwError("New passwords do not match."); return; }
-    if (newPw.length < 6)    { setPwError("New password must be at least 6 characters."); return; }
+    if (newPw.length < 8)    { setPwError("New password must be at least 8 characters."); return; }
+    if (newPw === currentPw) { setPwError("New password must be different from current password."); return; }
     setPwLoading(true);
-    await new Promise((r) => setTimeout(r, 400));
-    const result = changePassword(currentPw, newPw);
+    const result = await changePassword(currentPw, newPw);
     setPwLoading(false);
     if (!result.ok) { setPwError(result.error ?? "Failed to change password."); return; }
     // Clear mustChangePassword flag from session and users table

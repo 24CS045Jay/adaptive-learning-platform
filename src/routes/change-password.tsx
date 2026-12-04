@@ -49,14 +49,20 @@ function ChangePasswordPage() {
     setError(null);
     if (newPw !== confirmPw) { setError("New passwords do not match."); return; }
     if (newPw.length < 8)    { setError("New password must be at least 8 characters."); return; }
-    if (newPw === DEFAULT_PASSWORD) { setError('Please choose a password other than the default "password1234".'); return; }
+    if (newPw === currentPw) { setError("New password must be different from your current password."); return; }
+    if (newPw === DEFAULT_PASSWORD || newPw.toLowerCase() === "studentpassword123" || newPw.toLowerCase() === "password1234") {
+      setError('Please choose a secure password other than default credentials.');
+      return;
+    }
 
     setLoading(true);
-    await new Promise((r) => setTimeout(r, 400));
-    const result = changePassword(currentPw, newPw);
+    const result = await changePassword(currentPw, newPw);
     setLoading(false);
 
-    if (!result.ok) { setError(result.error ?? "Failed to change password."); return; }
+    if (!result.ok) {
+      setError(result.error ?? "Failed to change password.");
+      return;
+    }
 
     // Clear the flag from session and AppData users table
     clearMustChangePw();

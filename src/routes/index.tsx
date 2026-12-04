@@ -26,6 +26,7 @@ import {
   TrendingUp,
   Star,
   X,
+  Smartphone,
 } from "lucide-react";
 import { Logo, Sparkle } from "@/components/brand";
 import { ProductDemoModal } from "@/components/video/ProductDemoModal";
@@ -134,6 +135,15 @@ function LandingPage() {
                 {active === n.id && <span className="absolute -bottom-1 left-0 right-0 h-0.5 rounded-full bg-violet" />}
               </button>
             ))}
+            <Link
+              to="/app"
+              className="relative flex items-center gap-1.5 py-1 text-sm font-semibold text-cyan-600 dark:text-cyan-400 hover:opacity-80 transition-opacity"
+            >
+              <span>Mobile App</span>
+              <span className="rounded-full bg-gradient-to-r from-blue-600 to-cyan-500 px-1.5 py-0.5 text-[9px] font-black text-white uppercase tracking-wider">
+                APK
+              </span>
+            </Link>
           </nav>
           <div className="flex items-center gap-3">
             <Link to="/login" className="btn-pill-ghost !px-6 !py-2.5">
@@ -151,13 +161,29 @@ function LandingPage() {
         <HeroBackdrop />
         <div className="mx-auto grid max-w-[1320px] items-center gap-10 px-6 lg:grid-cols-[1fr_1.05fr]">
           <div>
-            <motion.span
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-4 py-1.5 text-xs font-bold text-violet"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> Powered by RAG + AI
-            </motion.span>
+            <div className="flex flex-wrap items-center gap-2 mb-3">
+              <motion.span
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="inline-flex items-center gap-2 rounded-full border border-border bg-card/70 px-4 py-1.5 text-xs font-bold text-violet"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Powered by RAG + AI
+              </motion.span>
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: 0.05 }}
+              >
+                <Link
+                  to="/app"
+                  className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3.5 py-1 text-xs font-bold text-cyan-600 dark:text-cyan-400 hover:bg-cyan-500/20 transition-colors"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  <span>Android App Live · Download APK</span>
+                  <ArrowRight className="h-3 w-3" />
+                </Link>
+              </motion.div>
+            </div>
             <motion.h1
               initial={{ opacity: 0, y: 14 }}
               animate={{ opacity: 1, y: 0 }}

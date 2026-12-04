@@ -317,12 +317,16 @@ router.post("/ask", softAuthenticate, async (req, res) => {
         }
       }
 
+      const isVisualExplicitlyRequested = /\b(flowchart|diagram|concept\s*map|visualize|visualise|chart|plot|draw|graph|mindmap|mind\s*map)\b/i.test(question);
+      const safeVisual = isVisualExplicitlyRequested ? (agenticResponse.visual || null) : null;
+      const safeChart = isVisualExplicitlyRequested ? (agenticResponse.chart || null) : null;
+
       return res.json({
         conversationId: conversation?._id || conversation?.id || String(conversationId || ""),
         answer: agenticResponse.answer,
         worked_example: agenticResponse.worked_example || null,
-        visual: agenticResponse.visual || null,
-        chart: agenticResponse.chart || null,
+        visual: safeVisual,
+        chart: safeChart,
         sections: agenticResponse.sections || null,
         response_language: responseLanguage,
         learner_level: learnerLevel,
@@ -431,6 +435,212 @@ router.post("/ask", softAuthenticate, async (req, res) => {
   } catch (err) {
     console.error("[Ask Tutor] Unexpected error:", err);
     return res.status(500).json({ error: "Internal tutor error.", details: err.message });
+  }
+});
+
+// ─── POST /api/tutor/stream (SSE Streaming + Interruptible Generation) ────────
+router.post("/stream", softAuthenticate, async (req, res) => {
+  // Set SSE headers
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache, no-transform",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.flushHeaders?.();
+
+  const abortController = new AbortController();
+  let clientDisconnected = false;
+
+  req.on("close", () => {
+    clientDisconnected = true;
+    abortController.abort();
+  });
+
+  try {
+    const {
+      subjectId,
+      subjectCode: bodySubjectCode,
+      question,
+      conversationId,
+      masteryLevel: bodyMasteryLevel,
+      learner_level: bodyLearnerLevel,
+      response_language: bodyResponseLanguage,
+      continuationOf,
+    } = req.body;
+
+    const learnerLevel = bodyLearnerLevel || bodyMasteryLevel || "intermediate";
+    const responseLanguage = bodyResponseLanguage || "en";
+
+    if (!question?.trim()) {
+      res.write(`data: ${JSON.stringify({ type: "error", error: "question is required." })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      return res.end();
+    }
+
+    const studentId = req.user?.id || req.user?._id || null;
+
+    // Resolve subject
+    let subject = null;
+    let subjectCode = bodySubjectCode?.trim() || "";
+    if (subjectId) {
+      try {
+        subject = await Subject.findById(subjectId);
+        if (!subject) {
+          subject = await Subject.findOne({ code: String(subjectId).toUpperCase() });
+        }
+        if (subject?.code) subjectCode = subject.code;
+      } catch { }
+    }
+    if (!subjectCode) subjectCode = "CSUC301";
+
+    // Load conversation
+    let conversation = null;
+    if (conversationId) {
+      try {
+        conversation = await Conversation.findById(conversationId);
+      } catch { }
+    }
+
+    // Determine if continuation
+    let promptQuery = question.trim();
+    if (continuationOf || promptQuery.toLowerCase() === "continue") {
+      const lastAssistantMsg = (conversation?.messages || [])
+        .slice()
+        .reverse()
+        .find((m) => m.role === "tutor" || m.role === "assistant");
+      if (lastAssistantMsg?.text) {
+        promptQuery = `Continue the previous answer smoothly from where it left off, starting immediately with the new content without repeating previous sentences:\nContext so far: ${lastAssistantMsg.text.slice(-500)}`;
+      }
+    }
+
+    // Query Python RAG service
+    const internalToken = process.env.INTERNAL_SERVICE_TOKEN || "univ-rag-internal-dev-token";
+    let ragData = null;
+
+    try {
+      const ragRes = await fetch(`${RAG_SERVICE_URL}/query`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Internal-Token": internalToken,
+        },
+        body: JSON.stringify({
+          query: promptQuery,
+          conversation_id: conversationId ? String(conversationId) : undefined,
+          subject_id: subject?._id ? String(subject._id) : undefined,
+          subject_name: subject?.name || subjectCode,
+          mode: req.body.mode || "ask_tutor",
+          learner_level: learnerLevel,
+          response_language: responseLanguage,
+          chat_history: (conversation?.messages || []).slice(-6).map((m) => ({
+            role: m.role === "student" ? "user" : "assistant",
+            content: m.text || "",
+          })),
+          security_context: {
+            user_id: String(studentId || "anonymous-student"),
+            role: req.user?.role || "student",
+            department_id: req.user?.departmentId || subject?.departmentId || "dept-default",
+            semester: req.user?.semester || subject?.semester || 1,
+          },
+          subjectCode,
+          question: promptQuery,
+          topK: 5,
+        }),
+        signal: abortController.signal,
+      });
+
+      if (ragRes.ok) {
+        ragData = await ragRes.json();
+      }
+    } catch (fetchErr) {
+      if (fetchErr.name === "AbortError" || clientDisconnected) {
+        return res.end();
+      }
+      console.warn("[Ask Tutor Stream] RAG fetch notice:", fetchErr.message);
+    }
+
+    const fullAnswer = ragData?.answer || (
+      "I don't have enough approved material to answer this confidently yet. " +
+      "Your question has been escalated to the faculty for review."
+    );
+    const confidence = typeof ragData?.confidence === "number" ? ragData.confidence : (ragData ? 0.85 : 0.0);
+    const isEscalated = confidence < CONFIDENCE_THRESHOLD;
+
+    const isVisualExplicitlyRequested = /\b(flowchart|diagram|concept\s*map|visualize|visualise|chart|plot|draw|graph|mindmap|mind\s*map)\b/i.test(question);
+    const safeVisual = isVisualExplicitlyRequested ? (ragData?.visual || null) : null;
+    const safeChart = isVisualExplicitlyRequested ? (ragData?.chart || null) : null;
+
+    // Stream tokens in realistic conversational chunks
+    const words = fullAnswer.split(/(\s+)/);
+    for (let i = 0; i < words.length; i += 2) {
+      if (clientDisconnected) break;
+      const piece = (words[i] || "") + (words[i + 1] || "");
+      res.write(`data: ${JSON.stringify({ type: "token", text: piece })}\n\n`);
+      await new Promise((r) => setTimeout(r, 12));
+    }
+
+    if (!clientDisconnected) {
+      // Save conversation message
+      try {
+        if (!conversation) {
+          conversation = new Conversation({
+            studentId: studentId || undefined,
+            subjectId: subject?._id || undefined,
+            title: question.trim().slice(0, 40) + (question.trim().length > 40 ? "..." : ""),
+            messages: [],
+          });
+        }
+        if (!Array.isArray(conversation.messages)) conversation.messages = [];
+        conversation.messages.push({ role: "student", text: question.trim(), timestamp: new Date() });
+        conversation.messages.push({
+          role: "tutor",
+          text: fullAnswer,
+          worked_example: ragData?.worked_example || null,
+          visual: safeVisual,
+          chart: safeChart,
+          sources: (ragData?.sources || []).map((s) => ({
+            documentId: s.document_id,
+            fileName: s.file_name,
+            chunkIndex: s.page || 0,
+          })),
+          timestamp: new Date(),
+        });
+        conversation.updatedAt = new Date();
+        await conversation.save().catch(() => {});
+      } catch { }
+
+      // Emit completion metadata
+      res.write(`data: ${JSON.stringify({
+        type: "done",
+        conversationId: conversation?._id || conversation?.id || String(conversationId || ""),
+        answer: fullAnswer,
+        worked_example: ragData?.worked_example || null,
+        visual: safeVisual,
+        chart: safeChart,
+        confidence: parseFloat(confidence.toFixed(4)),
+        escalated: isEscalated,
+        grounded: ragData?.grounded ?? true,
+        sources: ragData?.sources || [],
+        follow_up: ragData?.follow_up || [],
+        understanding_check: ragData?.understanding_check || null,
+        tool_used: ragData?.tool_used || null,
+        mode: ragData?.mode || "ask_tutor",
+      })}\n\n`);
+      res.write("data: [DONE]\n\n");
+    }
+
+    return res.end();
+  } catch (streamErr) {
+    if (streamErr.name === "AbortError" || clientDisconnected) {
+      return res.end();
+    }
+    console.error("[Ask Tutor Stream Error]:", streamErr);
+    try {
+      res.write(`data: ${JSON.stringify({ type: "error", error: streamErr.message || "Streaming failed." })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    } catch { }
   }
 });
 
